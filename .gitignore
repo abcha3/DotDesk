@@ -1,0 +1,17 @@
+bin/
+obj/
+publish/
+.vs/
+*.user
+*.suo
+*.dat
+*.dat.*
+*.sqlite*
+*.db*
+*.log
+*.zip
+*.pdb
+.env*
+Profile*/
+*.WebView2/
+logs/

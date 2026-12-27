@@ -59,6 +59,7 @@ public partial class DotWindow {
                 w.book.Requests.Add(req);w.Rebuild();w.dirty=true;
                 Check(w.Persist()&&DotBook.Load(w.FileName).Lines.Count==7&&w.memory.HasAi(task.Folder),"encrypted save and AI summary");
                 await w.CheckConversations(Check);
+                await w.CheckAccountCarry(Check);
                 app.Shutdown(0);
             }catch(Exception ex){File.AppendAllText(Path.Combine(output,"result.txt"),ex.ToString());app.Shutdown(1);}
         };

@@ -67,13 +67,7 @@ public partial class DotWindow:Window {
     }
     void Rebuild(){
         memory.Refresh();
-        // A newly opened profile may load older, previously unseen project rows.
-        // Never change a handoff already started, even if a receipt arrives late.
-        if(!dispatching&&book.AutoProjectCarry&&book.PendingCarry is {Confirmed:0,Receipt:""} plan&&
-            !book.Posts.Any(p=>p.CarryId==plan.Id)){
-            var refreshed=ProjectCarry.Create(memory.Display,plan.Folder,plan.Slot);
-            if(refreshed?.Text!=plan.Text)book.PendingCarry=refreshed;
-        }
+        PrepareCarry(slot);
         IndexRecords();
         foreach(var (key,name) in memory.Labels){
             if(!choices.Any(p=>TextUtil.Same(p.Folder,key)))choices.Add(new Project{Folder=key,Label=name});
@@ -192,7 +186,7 @@ public partial class DotWindow:Window {
             if(id==slot&&!testing&&pageScope!=""&&!attempted.Contains(id)&&backfill==null)BeginBackfill();
             if(id==slot&&(changed||last.StartsWith("等待")||last.StartsWith("还没")||last.StartsWith("正在打开")))
                 Label($"已自动保存 · 共 {book.Lines.Count(x=>!x.Service)} 条消息");
-            if(selected==null&&!following&&!testing)await TickAi(items);
+            if(!following&&!testing&&(selected==null||ProjectOpen&&EnabledHere&&!reviewing))await TickAi(items);
         }catch(JsonException ex){
             if(testing)throw;
             if(!closed&&id==slot)Label("有消息字段无法读取，请重试。位置 "+ex.Path);
@@ -266,7 +260,7 @@ public partial class DotWindow:Window {
         if(ProjectOpen){
             if(string.IsNullOrWhiteSpace(ContextText.Text)){Label("请先填写项目背景。");return;}
             if(dispatching)return;
-            if(CarryFor(selected!)!=null){book.PendingCarry=null;dirty=true;}
+            SkipTransfer(selected!);
             attached[selected!]=ContextText.Text;
             CancelDraft(s,e);
             if(ManageBar.IsVisible)ManageItems(s,e);
@@ -342,5 +336,5 @@ public partial class DotWindow:Window {
     }
     void ShowNewest(object s,RoutedEventArgs e)=>Scroll(Feed)?.ScrollToEnd();
     void Explain(object s,RoutedEventArgs e)=>MessageBox.Show(this,
-        "点左侧项目，按 Enter 发送，Shift + Enter 换行。项目分别保存草稿，共用本账号的 Dot 主对话。\n\n在项目页换号后直接继续聊。「自动带入」表示下条消息会带上本机这个项目已保存的历史文字，可能来自多个账号。长对话会分段并使用额外额度。点 × 可取消本次带入，也可在设置中关闭。\n\n「打开 Dot 网页」用于登录或核对发送结果。「全部记录」可查原文。「整理消息」可改分类。","DotDesk 使用说明");
+        "点左侧项目，按 Enter 发送，Shift + Enter 换行。项目分别保存草稿，共用本账号的 Dot 主对话。\n\n启用「换号后只带入新增项目记忆」后，项目输入框会附上其他账号尚未交接的记录。长内容优先使用已生成的 Dot 摘要，未生成时用本机摘录。摘要可能遗漏细节，「重新带入」可补发完整记录并消耗额外额度。点 × 可取消本次带入，也可在设置中关闭。\n\n「打开 Dot 网页」用于登录或核对发送结果。「全部记录」可查原文。「整理消息」可改分类。","DotDesk 使用说明");
 }

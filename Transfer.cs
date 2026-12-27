@@ -81,7 +81,7 @@ public partial class DotWindow {
             if(transfer){
                 PreviewTitle.Text=$"已切到网页 {SlotName(target)} · 核对右侧登录后点「带到 Dot」";
                 Label("续聊内容已准备好，原账号的输入框保留不变。");
-            }else Label("已切换网页。登录后会自动读取这里的 Dot 对话，不会带入其他账号的内容。");
+            }else Label("已切换网页。原网页输入框不自动共享项目历史，请点左侧项目，在下方查看待带入条数后发送。");
         }finally{Accounts.IsEnabled=true;RefreshComposer();}
     }
 }

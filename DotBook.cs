@@ -51,6 +51,10 @@ public class DotBook {
     public string? LastProject {get;set;}
     public bool AutoProjectCarry {get;set;}
     public ProjectCarry? PendingCarry {get;set;}
+    public Dictionary<string,ProjectCarry> ParkedTransfers {get;set;}=new();
+    public Dictionary<string,HashSet<string>> KnownRevisions {get;set;}=new();
+    public Dictionary<string,string> DeliveredHistory {get;set;}=new();
+    public Dictionary<string,string> SkippedHistory {get;set;}=new();
     public HistoryReview? Review {get;set;}
     public Dictionary<string,int> Profiles {get;set;}=new();
     public bool FollowCodex {get;set;}

@@ -76,6 +76,7 @@ public partial class DotWindow {
             pageScope==""?"在下方登录 Dot，打开主对话即可自动保存":
             folder==""?"选左侧项目查看进度，或直接在下方聊天":"正在记录   /   "+title;
         SummaryButton.Visibility=Visible(found&&local);
+        if(!local&&book.AutoProjectCarry)SummaryInfo.Text="跨账号续聊请点左侧项目。直接在网页发消息不会自动附上项目历史。";
         ReviewButton.Visibility=Visible(all);
         ReviewButton.Content=reviewing?"暂停整理":"用 Dot AI 重新分析";
         UpdateReviewPanel();UpdateFilters();
@@ -102,6 +103,7 @@ public partial class DotWindow {
     void ChangePage(string? path){
         ResetTransfer();
         selected=path;
+        PrepareCarry(slot);
         if(ProjectOpen){book.LastProject=path;dirty=true;}
         ManageTray.Visibility=Visibility.Collapsed;
         PreviewPanel.Visibility=Visibility.Collapsed;

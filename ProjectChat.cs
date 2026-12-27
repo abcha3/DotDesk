@@ -44,6 +44,8 @@ public partial class DotWindow {
             restoring=false;
         }
         Composer.Visibility=Visible(folder!=null&&ManageBar.Visibility!=Visibility.Visible);
+        RetryBackground.Visibility=Visible(folder!=null&&book.AutoProjectCarry&&slot>=0&&CarryFor(folder)==null&&!attached.ContainsKey(folder));
+        RetryBackground.IsEnabled=!dispatching&&Waiting==null;
         ProjectCarryToggle.IsEnabled=!dispatching;
         StopCarry.Visibility=Visible(carryProgress!="");
         Insert.Content=folder!=null?"附到消息":"带到 Dot";
@@ -54,7 +56,7 @@ public partial class DotWindow {
         MessageHint.Visibility=Visible(MessageInput.Text.Length==0);
         ChatAccount.Content=slot<0?"正在连接":$"Dot  ·  {SlotName(slot)}  ▾";
         Attachment.Visibility=Visible((carry!=null||attached.ContainsKey(folder))&&carryProgress=="");
-        Attachment.Content=carry!=null?$"自动带入 {carry.Count} 条  ×":"已附背景  ×";
+        Attachment.Content=carry!=null?$"{(carry.Sources==""?"":carry.Sources+" → "+SlotName(slot)+" · ")}{carry.Format} {carry.Count} 条  ×":"已附背景  ×";
         Attachment.ToolTip=carry!=null?ProjectHint()+" 点击取消本次带入。":"移除本次附带的内容";
         var wait=Waiting;
         bool connected=HasDestination(Browser);
@@ -81,7 +83,7 @@ public partial class DotWindow {
     void RemoveAttachment(object sender,RoutedEventArgs e){
         if(!ProjectOpen||dispatching)return;
         attached.Remove(selected!);
-        if(CarryFor(selected!)!=null){book.PendingCarry=null;dirty=true;Persist();}
+        if(CarryFor(selected!)!=null){SkipTransfer(selected!);Persist();}
         deliveryNotes.Remove(selected!);
         RefreshComposer();MessageInput.Focus();Label("已移除背景，只带项目名和新消息。");
     }
@@ -100,6 +102,7 @@ public partial class DotWindow {
         void Report(string text){deliveryNotes[folder]=text;Label(text);RefreshComposer();}
         if(reviewing||InFlight is {Stopped:false}&&EnabledHere){Report("Dot 正在整理，请稍后再发或先暂停整理。");return;}
         if(PreviewPanel.IsVisible){Report("请先点「附到消息」或关闭摘要。");return;}
+        PrepareCarry(slot);
         var carry=CarryFor(folder);
         if(carry?.Receipt.Length>0){Report("等待 Dot 确认上一段，请先检查网页。");return;}
         var post=new ProjectPost{Slot=slot,Folder=folder,CarryId=carry?.Id};
@@ -200,6 +203,7 @@ public partial class DotWindow {
         }finally{
             carryProgress="";dispatching=false;Accounts.IsEnabled=true;
             if(!closed){
+                PrepareCarry(slot);
                 RefreshComposer();
                 if(selected==folder){MessageInput.Focus();Scroll(Feed)?.ScrollToEnd();}
             }
@@ -230,7 +234,7 @@ public partial class DotWindow {
                         if(inputFolder==folder)MessageInput.Clear();
                     }
                     attached.Remove(folder);deliveryNotes.Remove(folder);
-                    if(current.CarryId!=null&&current.CarryId==book.PendingCarry?.Id)book.PendingCarry=null;
+                    MarkDelivered(current);
                     current.Echo=row.Key;changed=true;
                 }
             }else{

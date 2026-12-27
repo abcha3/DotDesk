@@ -33,7 +33,7 @@ public partial class DotWindow {
         }
         var outstanding=InFlight;
         var warning=outstanding==null?"":"\n上一批送达或回复不确定。重新启用可能重复发送该批次。";
-        if(MessageBox.Show(this,"在当前 Dot 主对话中启用自动整理？\n\n空闲时，DotDesk 会分批发送本对话已核对的待整理文字，包含历史记录。每批最多 40 条、约 1.1 万字。请求与结果会出现在聊天中，可能消耗额度。含敏感信息时请勿启用。\n\n仅当前网页登录生效，设置会保留。切换后停止发送，可随时暂停。"+warning,
+        if(MessageBox.Show(this,"在当前 Dot 主对话中启用自动整理？\n\n空闲时，DotDesk 会分批发送本对话已核对的待整理文字，含历史及已归类的项目消息，自动总结新增进展。每批最多 40 条、约 1.1 万字。请求与结果会出现在聊天中，可能消耗额度。含敏感信息时请勿启用。\n\n仅当前网页登录生效，设置会保留。切换后停止发送，可随时暂停。"+warning,
             "确认启用 Dot AI",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
         if(pageScope!=origin||owner!=slot||closed)return;
         if(outstanding!=null&&outstanding.Groups==null)outstanding.Stopped=true;
@@ -97,7 +97,7 @@ public partial class DotWindow {
         return source+JsonSerializer.Serialize(key)+","+JsonSerializer.Serialize(prompt.Replace("\r\n","\n"))+","+(click?"true":"false")+","+(manual?"true":"false")+")";
     }
     async Task TickAi(List<DotLine> page){
-        if(Waiting!=null)return;
+        if(Waiting!=null||ProjectOpen&&(!string.IsNullOrWhiteSpace(MessageInput.Text)||reviewing))return;
         if(reviewing&&!ReviewHere){RefreshAI("重整暂停，等待原账号");return;}
         if(!reviewing&&book.Review is {} paused&&paused.Target==slot&&paused.Done(book)<paused.Total){
             RefreshAI("重整已暂停，在全部记录里继续");return;
@@ -120,15 +120,16 @@ public partial class DotWindow {
         if(backfill!=null&&run==null){RefreshAI("Dot AI · 等候历史补收");return;}
         if(!Accounts.IsEnabled||PreviewPanel.Visibility==Visibility.Visible||page.Count==0)return;
         int left=run!=null?run.Total-run.Done(book):DotOrganizer.Pending(book,slot,pageScope).Count;
-        if(left==0){RefreshAI("Dot AI · 暂无待整理文字");return;}
-        RefreshAI($"Dot AI · 待整理 {left} 条");
+        var notes=run==null?IncrementalMemory.PendingNotes(book,slot,pageScope):[];
+        if(left==0&&notes.Count==0){RefreshAI("Dot AI · 暂无待整理文字");return;}
+        RefreshAI($"Dot AI · 待整理 {left+notes.Count} 条");
         if(Environment.TickCount64<readyAt||page[^1].Mine||!testing&&WindowState==WindowState.Minimized)return;
         var view=Browser;
         if(view==null||!HasDestination(view))return;
-        var plan=run!=null?run.Next(book):DotOrganizer.Plan(book,slot,pageScope);
+        var plan=run!=null?run.Next(book):left>0?DotOrganizer.Plan(book,slot,pageScope):IncrementalMemory.PlanNotes(book,slot,pageScope);
         if(plan==null)return;
         var (request,prompt)=plan.Value;
-        bool Same()=>!closed&&slot==request.Slot&&view==Browser&&(run==null?EnabledHere:ReviewHere)&&pageScope==request.Origin&&HasDestination(view);
+        bool Same()=>!closed&&(!ProjectOpen||string.IsNullOrWhiteSpace(MessageInput.Text))&&slot==request.Slot&&view==Browser&&(run==null?EnabledHere:ReviewHere)&&pageScope==request.Origin&&HasDestination(view);
         async Task<string?> Act(bool click){
             string script=ActionScript(page[^1].Key,prompt,click);
             if(testing)script=script.Replace("location.origin!=='https://chatgpt.com'||!/^\\/dots(\\/|$)/.test(location.pathname)","location.href!=='about:blank'");

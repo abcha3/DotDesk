@@ -9,6 +9,12 @@
 
 ## 下载 Windows 测试版
 
+**[下载 DotDesk Live 0.5.0 · Windows x64 预览版](https://github.com/abcha3/DotDesk/releases/download/v0.5.0/DotDesk-Live-v0.5.0-win-x64.zip)**　·　[更新说明、升级备份与 SHA-256 校验值](https://github.com/abcha3/DotDesk/releases/tag/v0.5.0)
+
+0.5.0 目前仅发布 Windows ZIP 测试包（预览版），升级前请按发布说明备份本机存档。主分支源码及下方使用说明仍对应 0.4.4。
+
+### 0.4.4（主分支源码对应版本）
+
 **[下载 DotDesk Live 0.4.4 · Windows x64 ZIP](https://github.com/abcha3/DotDesk/releases/download/v0.4.4/DotDesk-Live-v0.4.4-win-x64.zip)**　·　[发布说明和 SHA-256 校验值](https://github.com/abcha3/DotDesk/releases/tag/v0.4.4)
 
 已通过本地模拟网页的三项目收发测试。**真实账号历史读取、在线分类和收发尚未验证。** 下图使用虚构项目和对话。

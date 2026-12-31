@@ -66,6 +66,8 @@ public partial class DotWindow {
             !connected?"请点「打开 Dot 网页」登录":
             deliveryNotes.GetValueOrDefault(folder,carry?.Receipt.Length>0?"等待 Dot 确认上一段，暂不重复发送":
                 carry!=null&&carry.Text.Length-carry.Offset+MessageInput.Text.Length>29500?"将分段发送，会使用额外额度":
+                carry!=null?"已自动附上项目背景，直接发送即可":
+                !book.AutoProjectCarry?"跨号续聊已关闭":
                 "Enter 发送   ·   Shift + Enter 换行");
         Delivery.Text=status;Delivery.ToolTip=status;
         SendMessage.IsEnabled=connected&&!dispatching&&Accounts.IsEnabled&&wait==null&&carry?.Receipt.Length is not >0&&!string.IsNullOrWhiteSpace(MessageInput.Text);
@@ -102,6 +104,10 @@ public partial class DotWindow {
         void Report(string text){deliveryNotes[folder]=text;Label(text);RefreshComposer();}
         if(reviewing||InFlight is {Stopped:false}&&EnabledHere){Report("Dot 正在整理，请稍后再发或先暂停整理。");return;}
         if(PreviewPanel.IsVisible){Report("请先点「附到消息」或关闭摘要。");return;}
+        Accounts.IsEnabled=false;
+        try{await RefreshSources();}
+        finally{Accounts.IsEnabled=true;}
+        if(closed||view!=Browser||selected!=folder||MessageInput.Text!=draft||dispatching||Waiting!=null)return;
         PrepareCarry(slot);
         var carry=CarryFor(folder);
         if(carry?.Receipt.Length>0){Report("等待 Dot 确认上一段，请先检查网页。");return;}
@@ -210,6 +216,48 @@ public partial class DotWindow {
         }
     }
 
+    // Only follow turns anchored to our own already confirmed project posts.
+    bool MergeLateReplies(int source,List<DotLine> page){
+        ProjectPost? turn=null;
+        var block=new List<DotLine>();
+        foreach(var row in page){
+            if(row.Mine){
+                turn=book.Posts.LastOrDefault(p=>p.Slot==source&&p.Echo==row.Key&&
+                    row.Body.Replace("\r","").StartsWith(p.Prefix,StringComparison.Ordinal));
+                if(turn!=null)block.Add(row);
+            }else if(turn!=null){
+                var previous=block[^1];
+                if(!previous.Mine&&(previous.Sent==0||row.Sent==0||Math.Abs(previous.Sent-row.Sent)>120000)){turn=null;continue;}
+                if(DotOrganizer.IsService(row)){turn=null;continue;}
+                block.Add(row);
+            }
+        }
+        if(block.Count==0)return false;
+        var changed=book.Apply(source,block);
+        DotOrganizer.Observe(book,source,block);
+        return RouteProjectPosts(source,block)||changed;
+    }
+    long nextSourceRead;
+    Task? readingSources;
+    Task RefreshSources()=>readingSources is {IsCompleted:false}?readingSources:readingSources=ReadSources();
+    async Task ReadSources(){
+        if(!ProjectOpen||!book.AutoProjectCarry)return;
+        var target=slot;
+        for(int i=0;i<views.Length;i++){
+            var source=views[i];
+            if(i==target||source==null||!HasDestination(source)||!book.Posts.Any(p=>p.Slot==i&&p.Echo!=""))continue;
+            var url=source.Source;
+            try{
+                var json=await source.ExecuteScriptAsync(ChatScript(DotPage.Scan));
+                if(closed||target!=slot||!book.AutoProjectCarry||source.Source!=url)return;
+                var page=JsonSerializer.Deserialize<List<DotLine>>(json);
+                if(page!=null&&MergeLateReplies(i,page)){Rebuild();RenderRows(false);}
+            }catch(Exception){
+                if(testing)throw;
+                if(!closed)Label("未能刷新其他账号，当前使用本机记录。");
+            }
+        }
+    }
     bool RouteProjectPosts(int id,List<DotLine> page){
         if(!book.Posts.Any(p=>p.Slot==id))return false;
         var known=book.Lines.Where(m=>m.Slot==id).ToDictionary(m=>m.Key);

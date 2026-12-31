@@ -32,11 +32,72 @@ public partial class DotWindow {
         var prepared=IncrementalMemory.Build(book,memory.Display,req.NoteFolder,2);
         check(prepared!=null&&prepared.HasNotes&&prepared.Text.Contains("本轮保留原始凭据")&&prepared.Text.Contains("必须保留收据"),"next target gets Dot summary and key evidence");
         book.AiRunning.Remove(slot);
+        await web.ExecuteScriptAsync("""
+            appendRow('picture',false,'');
+            const cv=document.createElement('canvas');cv.width=cv.height=96;
+            const pic=new Image(96,96);pic.src=cv.toDataURL();
+            document.querySelector('[data-message-id="picture"]').append(pic);
+            """);
+        for(int i=0;i<30;i++){
+            await Task.Delay(50);
+            await Capture();
+            if(book.Lines.Any(m=>m.Key=="picture"&&m.Pictures.Any()))break;
+        }
+        check(book.Lines.Any(m=>m.Key=="picture"&&m.Body=="[图片]"&&m.Pictures.Any()),"image-only message decoded");
+        var turn=new ProjectPost{Slot=1,Folder=folder,Echo="lateQ"};
+        book.Posts.Add(turn);
+        check(MergeLateReplies(1,[new(){Key="lateQ",Body=turn.Build("Demo","","go"),Mine=true},
+            new(){Key="lateA",Body="late answer"},new(){Key="unrelated",Mine=true,Body="private"}])
+            &&turn.Finished&&!book.Lines.Any(m=>m.Key=="unrelated")&&
+            IncrementalMemory.Build(book,book.Lines,folder,0)!.Text.Contains("late answer"),"late reply added to next handoff");
     }
 }
 
 internal static class MemoryRegression {
     public static void Run(Action<bool,string> check,string dir){
+        var routes=new DotBook();
+        var routeMemory=new ProjectMemory(routes,new Library());
+        DotLine Step(string text,bool mine=true,int slot=0){
+            var line=new DotLine{Slot=slot,Mine=mine,Origin="session",Key="s"+routes.Lines.Count,
+                Sent=10000+routes.Lines.Count*2000,Body=text};
+            routes.Lines.Add(line);return line;
+        }
+        var start=Step("演示记录");start.Folder="demo";start.Locked=true;
+        var taskLine=Step("继续上次的任务");var reply=Step("已完成调整",false);
+        var separate=Step("继续任务",true,1);
+        routes.Requests.Add(new DotRequest{Origin="session",Slot=0,Keys=[taskLine.Key,reply.Key],Groups=[new AiGroup("未分类","",[1,2])]});
+        routeMemory.Refresh();routeMemory.Refresh();
+        check(taskLine.Folder=="demo"&&reply.Folder=="demo"&&separate.Folder=="","context restores missed instructions within account");
+        var archive=new DotBook();
+        DotLine Message(string key,string text,int slot=0,string origin="room",string folder=""){
+            var m=new DotLine{Slot=slot,Origin=origin,Key=key,Body=text,Folder=folder,Mine=true,Locked=folder!=""};
+            archive.Lines.Add(m);return m;
+        }
+        Message("start","before sample",folder:"demo");
+        Message("foreign","other profile",1);Message("old","other room",origin:"old");
+        Message("pending","需要再调整 token=private_value");
+        Message("end","after sample",folder:"demo");
+        Message("held","unchanged").Locked=true;
+        var missing=HistoryReview.Missing(archive,0,"room",archive.Lines);
+        var review=missing.Next(archive)!.Value;
+        check(missing.Total==1&&review.Request.Keys.Single()=="pending"&&review.Prompt.Contains("before sample")&&
+              review.Prompt.Contains("after sample")&&!review.Prompt.Contains("other profile")&&!review.Prompt.Contains("other room")&&
+              !review.Prompt.Contains("private_value"),"review isolates account, origin and target IDs with masked context");
+        var promptLine=Message("query",review.Prompt);
+        var result=Message("response",JsonSerializer.Serialize(new{batch=review.Request.Code,
+            groups=new[]{new{project="春游笔记",ids=new[]{1},summary="检查调整结果"}}}));
+        result.Mine=false;
+        archive.Requests.Add(review.Request);missing.Sent.Add(review.Request.Code);
+        var routed=new ProjectMemory(archive,new Library());
+
+        DotOrganizer.Receive(archive,0,"room");
+        routed.Refresh();
+        var target=archive.Lines.Single(m=>m.Key=="pending");
+        check(missing.Done(archive)==1&&missing.Next(archive)==null&&promptLine.Service&&result.Service&&
+            routed.Labels.GetValueOrDefault(target.Folder)=="春游笔记"&&archive.Lines[0].Folder=="demo",
+            "review answer applied once without changing reference rows");
+        target.Folder="manual";target.Locked=true;routed.Refresh();
+        check(target.Folder=="manual","manual change wins after review");
         var b=new DotBook();
         DotLine Add(string text,int slot=1,string folder="trip",bool mine=false){
             var row=new DotLine{Slot=slot,Origin="room",Key="k"+b.Lines.Count,Body=text,Folder=folder,Locked=true,Mine=mine};

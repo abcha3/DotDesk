@@ -223,6 +223,7 @@
          <StackPanel Orientation="Horizontal"><TextBlock Text="发送" FontWeight="SemiBold"/><Path Data="M 1,7 L 6,2 L 11,7 M 6,2 L 6,13" Stroke="{DynamicResource Paper}" StrokeThickness="1.6" StrokeLineJoin="Round" Margin="8,2,0,0"/></StackPanel>
         </Button>
         <Button x:Name="ChatAccount" DockPanel.Dock="Left" Click="ProfilesMenu" Padding="10,6" Foreground="{DynamicResource Accent}" Background="{DynamicResource Notice}" Margin="0,0,7,0" ToolTip="切换发送账号，保留项目和草稿"/>
+        <CheckBox DockPanel.Dock="Left" VerticalAlignment="Center" Margin="3,0,10,0" Content="跨号续聊" Foreground="{DynamicResource Ink}" IsChecked="{Binding IsChecked,ElementName=ProjectCarryToggle,Mode=TwoWay,UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding IsEnabled,ElementName=ProjectCarryToggle}" Click="ToggleProjectCarry" ToolTip="开启后，新问题会带上其他账号未交接的项目文字。只发送到当前选择的账号，不发送图片。"/>
         <Button x:Name="Attachment" DockPanel.Dock="Left" Click="RemoveAttachment" Padding="9,6" Margin="0,0,8,0" Content="已附背景  ×" ToolTip="移除本次附带的内容"/>
         <Button x:Name="StopCarry" DockPanel.Dock="Left" Click="PauseCarry" Visibility="Collapsed" Padding="9,6" Margin="0,0,8,0" Content="暂停交接"/>
         <TextBlock x:Name="Delivery" Margin="5,0,9,0" Foreground="{DynamicResource Muted}" FontSize="12" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
@@ -255,6 +256,11 @@
            <TextBlock Text="{Binding Category}" DockPanel.Dock="Right" Foreground="{DynamicResource Muted}" FontSize="11" Margin="10,0,0,0" TextTrimming="CharacterEllipsis"/>
            <TextBlock Text="{Binding Byline}" Foreground="{DynamicResource Accent}" FontSize="12" FontWeight="SemiBold"/>
           </DockPanel>
+          <ItemsControl ItemsSource="{Binding Pictures}">
+           <ItemsControl.ItemTemplate><DataTemplate>
+            <Image Source="{Binding}" Stretch="Uniform" StretchDirection="DownOnly" MaxHeight="420" MaxWidth="640" HorizontalAlignment="Left" Margin="0,6,0,2" ToolTip="本机预览 · 交接仅带文字"/>
+           </DataTemplate></ItemsControl.ItemTemplate>
+          </ItemsControl>
           <TextBox Text="{Binding Content,Mode=OneWay}" IsReadOnly="True" BorderThickness="0" Background="Transparent" Foreground="{DynamicResource Ink}" FontSize="15" Padding="0" Margin="0,5,0,0" TextWrapping="Wrap" TextBlock.LineHeight="26"/>
           <Expander Header="查看完整原文" FontSize="12" Margin="0,8,0,0" Foreground="{DynamicResource Accent}">
            <Expander.Style><Style TargetType="Expander">

@@ -20,6 +20,8 @@ public partial class DotWindow {
     void UpdateFilters(){
         StatsBar.Visibility=Visible(selected==AllRecords);
         if(selected!=AllRecords)return;
+        if(filter==3&&(book.Review==null||book.Review.Done(book)==book.Review.Total))
+            ReviewButton.Content="复查未归类";
         RecordFilters.Children.Clear();
         for(int i=0;i<filterNames.Length;i++){
             int n=i==0?categories.Count:categories.Values.Count(t=>t==i);
@@ -29,7 +31,7 @@ public partial class DotWindow {
             RecordFilters.Children.Add(button);
         }
         StatsDetail.Text=filter switch{
-            3=>"暂时无法判断项目，或内容是问候和系统提醒。点「整理消息」可以调整归属。",
+            3=>"点「复查未归类」让当前 Dot 参考上下文判断。只处理当前对话，保留手动归属。",
             4=>"这些原文在短时间内重复出现，项目中只显示一次。",
             2=>"根据项目名称、上下文或手动选择归类。",
             _=>"每条原文只统计一次。涉及多个项目的消息，会在各项目里分别显示。"
@@ -42,7 +44,7 @@ public partial class DotWindow {
         int n=run.Done(book),total=run.Total;
         int batches=book.Requests.Count(r=>r.Groups!=null&&run.Sent.Contains(r.Code));
         bool complete=n==total;
-        ReviewTitle.Text=complete?"历史整理完成":reviewing?"Dot AI 正在整理":"历史整理已暂停";
+        ReviewTitle.Text=complete?(run.MissingOnly?"未归类复查完成":"历史整理完成"):reviewing?"Dot AI 正在整理":"历史整理已暂停";
         ReviewAmount.Text=$"{n} / {total} 条";
         ReviewFill.ScaleX=total>0?Math.Min(1,(double)n/total):0;
         ReviewCaption.Text=complete?$"已核对 {batches} 批":slot!=run.Target?$"请切回登录 {SlotName(run.Target)}":
@@ -55,11 +57,11 @@ public partial class DotWindow {
             if(!reviewing)ReviewAction.Content="接收后继续";
         }
         ReviewAction.IsEnabled=!dispatching;
-        ReviewButton.Content=complete?"重新分析":reviewing?"暂停整理":"继续整理";
+        ReviewButton.Content=complete?(selected==AllRecords&&filter==3?"复查未归类":"重新分析"):reviewing?"暂停整理":run.MissingOnly?"继续复查":"继续整理";
         ReviewCard.ToolTip=complete?"本次整理完成。点「查看结果」核对各项目的消息归属。":"已完成的进度会自动保存。回到聊天页，保持输入框空闲即可继续。";
     }
     void CardAction(object sender,RoutedEventArgs e){
-        if(book.Review is {} r&&r.Done(book)==r.Total)ShowAll(sender,e);
+        if(book.Review is {} r&&r.Done(book)==r.Total){if(r.MissingOnly)ShowUnsorted(sender,e);else ShowAll(sender,e);}
         else if(reviewing&&selected!=null)ChangePage(null);
         else ReviewAll(sender,e);
     }

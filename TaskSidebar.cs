@@ -199,6 +199,10 @@ public partial class DotWindow {
         await FollowOwner();
         if(!closed&&!following&&Accounts.IsEnabled){
             await Capture();
+            if(!closed&&Accounts.IsEnabled&&!dispatching&&Environment.TickCount64>=nextSourceRead){
+                nextSourceRead=Environment.TickCount64+12000;
+                await RefreshSources();
+            }
             if(!closed){Persist();RefreshComposer();}
         }
     }

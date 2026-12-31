@@ -28,6 +28,23 @@ public class DotLine {
     [JsonIgnore] public string Byline=>Speaker+"   ·   "+(char)('A'+Slot)+(Source!=null?"   ·   项目片段":"")+(Sent>0&&Sent<253402214400000?"   ·   "+DateTimeOffset.FromUnixTimeMilliseconds(Sent).ToLocalTime().ToString("MM/dd HH:mm"):"");
     public string Key {get;set;}="";
     public string Body {get;set;}="";
+    public string[] Thumbnails {get;set;}=[];
+    [JsonIgnore] public IEnumerable<System.Windows.Media.Imaging.BitmapImage> Pictures {
+        get {
+            foreach(var data in (Source??this).Thumbnails.Take(4)){
+                var image=new System.Windows.Media.Imaging.BitmapImage();
+                try{
+                    if(data.Length>200000)continue;
+                    using var stream=new MemoryStream(Convert.FromBase64String(data));
+                    image.BeginInit();
+                    image.CacheOption=System.Windows.Media.Imaging.BitmapCacheOption.OnLoad;
+                    image.StreamSource=stream;
+                    image.EndInit();image.Freeze();
+                }catch{continue;}
+                yield return image;
+            }
+        }
+    }
     public bool Mine {get;set;}
     [JsonIgnore] public string Speaker=>Mine?"我":"Dot";
     [JsonIgnore] public string Content=>ProjectMemory.Original(Body) is string original&&original.Length>0?original:"已带入项目摘要";
@@ -76,6 +93,9 @@ public class DotBook {
             if(string.IsNullOrWhiteSpace(m.Key)||string.IsNullOrWhiteSpace(m.Body)||m.Key.Length>250)continue;
             if(known.TryGetValue(m.Key,out var old)){
                 if(m.Sent>0&&m.Sent!=old.Sent){old.Sent=m.Sent;changed=true;}
+                if(m.Thumbnails.Length>0&&!old.Thumbnails.SequenceEqual(m.Thumbnails)){
+                    old.Thumbnails=m.Thumbnails;changed=true;
+                }
                 if(old.Body!=m.Body||old.Mine!=m.Mine){
                     old.Body=m.Body;old.Mine=m.Mine;changed=true;
                 }
@@ -121,6 +141,24 @@ public static class DotPage {
               document.addEventListener(evt,e=>{if(e.isTrusted)window.dotDeskInputAt=Date.now()},true);
           }
           const lines=[];
+          const previews=window.dotPreviewCache??=new WeakMap();
+          let budget=2500000;
+          function preview(img){
+            if(!img.complete||!img.naturalWidth||budget<=0)return '';
+            const hit=previews.get(img);
+            if(hit?.url===img.currentSrc)return hit.data;
+            try{
+              const canvas=document.createElement('canvas'), scale=Math.min(1,640/Math.max(img.naturalWidth,img.naturalHeight));
+              canvas.width=Math.max(1,Math.round(img.naturalWidth*scale));
+              canvas.height=Math.max(1,Math.round(img.naturalHeight*scale));
+              const ctx=canvas.getContext('2d');
+              ctx.fillStyle='white';ctx.fillRect(0,0,canvas.width,canvas.height);
+              ctx.drawImage(img,0,0,canvas.width,canvas.height);
+              const data=canvas.toDataURL('image/jpeg',0.78).split(',')[1];
+              if(data.length>200000)return '';
+              previews.set(img,{url:img.currentSrc,data});return data;
+            }catch{return '';}
+          }
           const seen=new Set();
           for(const row of document.querySelectorAll('.message-row, [data-message-author-role][data-message-id]')){
             if(!row.getClientRects().length||row.closest('.reply-chain-transcript,[role=dialog],aside,nav,[aria-hidden=true]'))continue;
@@ -129,12 +167,16 @@ public static class DotPage {
             if(!Key||seen.has(Key))continue;
             const nodes=[...cell.querySelectorAll('.message-text')].filter(n=>!n.parentElement.closest('.message-text')&&n.getClientRects().length);
             const code=[...cell.querySelectorAll('pre code,pre')].find(n=>n.innerText.includes('"batch"')&&n.innerText.includes('"groups"'));
-            const Body=(code?code.innerText:nodes.length?nodes.map(n=>n.innerText).join('\n'):cell.querySelector('.markdown,.whitespace-pre-wrap')?.innerText||'').trim();
-            if(!Body)continue;
+            let Body=(code?code.innerText:nodes.length?nodes.map(n=>n.innerText).join('\n'):cell.querySelector('.markdown,.whitespace-pre-wrap')?.innerText||'').trim();
+            const images=[...cell.querySelectorAll('img')].filter(i=>!i.closest('button[aria-label*="avatar" i],.avatar,[aria-hidden=true]')&&Math.max(i.width,i.height)>=64);
+            if(!Body&&!images.length)continue;
+            const Thumbnails=images.slice(0,4).map(preview).filter(Boolean);
+            for(const data of Thumbnails)budget-=data.length;
+            if(!Body)Body='[图片]';
             const Mine=row.classList.contains('self')||row.dataset.messageAuthorRole==='user';
             const stamp=Date.parse(row.querySelector('time[datetime]')?.dateTime||'');
             const Sent=Number.isFinite(stamp)&&stamp>0?stamp:0;
-            seen.add(Key);lines.push({Key,Body,Mine,Sent});
+            seen.add(Key);lines.push({Key,Body,Mine,Sent,Thumbnails});
           }
           return lines;
         })()

@@ -108,6 +108,66 @@ public sealed partial class ProjectMemory {
         return n.Success?MakeTopic(n.Groups[1].Value):"";
     }
     static bool Near(DotLine? a,DotLine b)=>a==null||a.Sent==0||b.Sent==0||Math.Abs(b.Sent-a.Sent)<6*60*60*1000;
+    // A negative AI result is not a manual exclusion. Look for evidence in the
+    // same conversation turn, never in whatever project is currently selected.
+    static readonly Regex TaskCue=new(@"继续|接着|上一版|上一轮|上一步|上次|刚才|原来的|之前的|下一步|任务|按你|就按|按这个|再做|那就|再加|再改|再试|重新做|重新跑|上面那个|做得|做好|做的|再多|再少|还是不|改了|换成|不对|不行|改完|搞定|目前进展|进度如何|还有问题|没效果|没变化|做成|这一步|这部分|这一版|这几个地方|这个位置|能不能再|不好看|太小了|太大了|看不清|点不了|帮我把|优化|修复|修改|改成|改一下|完善|调整|做完|做一下|执行|开发|更新|测试|复测|验收|设计|功能|界面|页面|布局|按钮|配色|字体|版本|进度|效果|bug|^(好的?[。！!]?|可以|确认|同意|就这样|[1-3]|[ABC])$",RegexOptions.IgnoreCase);
+    static readonly Regex Outside=new(@"换个|换到|另一个|新项目|其他项目|多个项目|这几个|这三个|三个项目|另外|顺便|无关|先不|题外|新话题|账号|帐号|换号|额度|上下文|聊天记录|DotDesk|Codex|密码|验证码|密钥|登录|订阅",RegexOptions.IgnoreCase);
+    void RecoverTurns(List<DotLine> rows){
+        bool Unknown(DotLine m)=>!m.Locked&&m.Folder==""&&m.Reviewed is not {Length:>1}&&
+            !FocusProjects.Notice(m.Content)&&!Outside.IsMatch(m.Content)&&
+            (!FocusMode||FocusProjects.Extract(m.Content,m.Mine)==null);
+        for(int i=0;i<rows.Count;i++){
+            var q=rows[i];
+            if(!q.Mine||q.Origin==""||q.Sent<=0||Outside.IsMatch(q.Content)||SwitchTopic.IsMatch(q.Content))continue;
+            if(q.Folder==""&&!Unknown(q))continue;
+            int end=i+1;
+            while(end<rows.Count&&end<=i+6&&!rows[end].Mine&&rows[end].Sent>=q.Sent&&
+                  rows[end].Sent-q.Sent<=600000&&!Outside.IsMatch(rows[end].Content)&&!FocusProjects.Notice(rows[end].Content))end++;
+            var answers=rows.GetRange(i+1,end-i-1);
+            if(answers.Any(r=>r.Reviewed is {Length:>1}||r.Locked&&r.Folder==""))continue;
+            var anchors=answers.Where(r=>r.Folder!="").Select(r=>r.Folder).Distinct().ToArray();
+            if(anchors.Length>1)continue;
+            var path=q.Folder;
+            if(path==""){
+                if(!Unknown(q)||!TaskCue.IsMatch(q.Content))continue;
+                var before=i>0?rows[i-1]:null;
+                var last=before!=null&&before.Sent>0&&q.Sent>=before.Sent&&q.Sent-before.Sent<=1800000&&
+                    !Outside.IsMatch(before.Content)?before.Folder:"";
+                // Look through short consecutive instructions and status replies.
+                // A new topic, a manual decision or a mixed turn ends the search.
+                string Neighbor(int step){
+                    for(int j=i+step;j>=0&&j<rows.Count&&Math.Abs(j-i)<=8;j+=step){
+                        var r=rows[j];
+                        if(r.Sent<=0||Math.Abs(r.Sent-q.Sent)>900000||Outside.IsMatch(r.Content)||
+                            SwitchTopic.IsMatch(r.Content)||FocusProjects.Notice(r.Content)||r.Reviewed is {Length:>1})break;
+                        if(step>0&&r.Mine){
+                            if(r.Locked||!TaskCue.IsMatch(r.Content)||FocusProjects.Extract(r.Content,true)!=null)break;
+                            continue;
+                        }
+                        if(r.Folder!="")return r.Folder;
+                        if(!Unknown(r)||r.Mine&&!TaskCue.IsMatch(r.Content))break;
+                        if(!r.Mine&&r.Content.Length>500)break;
+                    }
+                    return "";
+                }
+                if(last=="")last=Neighbor(-1);
+                if(anchors.Length==0&&last==""){
+                    var upcoming=Neighbor(1);
+                    if(upcoming!=""&&i+1<rows.Count&&rows[i+1].Mine&&TaskCue.IsMatch(rows[i+1].Content))
+                        last=upcoming;
+                }
+                path=anchors.FirstOrDefault()??last;
+                if(path==""||last!=""&&path!=last)continue;
+                q.Folder=path;q.Automatic=true;q.ProjectName=Labels.GetValueOrDefault(path,"");
+            }
+            if(anchors.Length==1&&anchors[0]!=path)continue;
+            foreach(var r in answers){
+                if(r.Folder==path)continue;
+                if(!Unknown(r))break;
+                r.Folder=path;r.Automatic=true;r.ProjectName=Labels.GetValueOrDefault(path,"");
+            }
+        }
+    }
     public void Refresh(){
         Display.Clear();
         ApplyAi();
@@ -158,23 +218,24 @@ public sealed partial class ProjectMemory {
                     }
                     else if(row.Mine){
                         path=DetectTopic(body);
-                        if(path==""&&!SwitchTopic.IsMatch(body)&&Near(previous,row)&&current!=""&&
+                        if(path==""&&!Outside.IsMatch(body)&&!SwitchTopic.IsMatch(body)&&Near(previous,row)&&current!=""&&
                             (Follow.IsMatch(body)||body.Length<=5||Features(body).Intersect(Features(Original(previous!.Body))).Take(2).Count()==2))
                             path=current;
-                        if(path==""&&i+1<thread.Count&&!thread[i+1].Mine&&Near(row,thread[i+1])){
+                        if(path==""&&!SwitchTopic.IsMatch(body)&&!Outside.IsMatch(body)&&i+1<thread.Count&&!thread[i+1].Mine&&Near(row,thread[i+1])){
                             var reply=thread[i+1];
                             var next=FocusMode?FocusProjects.Extract(Original(reply.Body),false):null;
                             var inferred=reply.Locked?reply.Folder:next==null?MatchText(Original(reply.Body)):
                                 next.Count==1&&next.First().Value==Original(reply.Body)?next.First().Key:"";
                             if(inferred!=Ambiguous)path=inferred;
                         }
-                    }else if(Near(previous,row))path=current;
+                    }else if(!Outside.IsMatch(body)&&Near(previous,row))path=current;
                     row.Folder=path;row.Automatic=true;
                 }
                 row.ProjectName=Labels.GetValueOrDefault(path,"");
                 if(!split)Display.Add(row);
                 previous=row;current=path;
             }
+            RecoverTurns(thread);
         }
         var order=book.Lines.Select((m,i)=>(m,i)).ToDictionary(t=>t.m,t=>t.i);
         var ordered=Display.OrderBy(m=>order[m.Source??m]).ToList();

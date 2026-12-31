@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <AssemblyName>DotDesk.Live</AssemblyName><RootNamespace>DotDesk</RootNamespace><Version>0.4.3</Version><DebugType>none</DebugType><OutputType>WinExe</OutputType>
+    <AssemblyName>DotDesk.Live</AssemblyName><RootNamespace>DotDesk</RootNamespace><Version>0.4.4</Version><DebugType>none</DebugType><OutputType>WinExe</OutputType>
     <TargetFramework>net9.0-windows</TargetFramework>
     <UseWPF>true</UseWPF>
     <Nullable>enable</Nullable>

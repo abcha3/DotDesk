@@ -111,7 +111,7 @@ public partial class DotWindow {
             if(run!=null&&run.Sent.Contains(waiting.Code)){
                 RefreshAI("等待本批回复");
                 if(DateTimeOffset.UtcNow.ToUnixTimeSeconds()-waiting.Started>=150)
-                    Label("Dot 暂未返回完整分类。已保留进度，收到有效回复后会自动继续。");
+                    Label("未收到完整结果。请先核对网页，再到「偏好设置与数据管理 → AI 与隐私」选择重试或取消。");
             }
             else if(DateTimeOffset.UtcNow.ToUnixTimeSeconds()-waiting.Started>=150)Suspended("未收到有效结果");
             else RefreshAI($"等待 Dot 回复 · {waiting.Keys.Count} 条");
@@ -145,6 +145,7 @@ public partial class DotWindow {
                 PauseForInput();return;
             }
             if(step!="prepared"){Suspended("未确认输入框或发送按钮");Label("未发出 · "+step);return;}
+            request.Phase="已准备";
             run?.Sent.Add(request.Code);
             book.Requests.Add(request);dirty=true;
             if(!Persist()){Suspended("存档失败，未发送");return;}
@@ -152,6 +153,7 @@ public partial class DotWindow {
             if(!Same())return;
             var outcome=await Act(true);
             if(outcome!="clicked"){Suspended("内容变动，未确认发送");Label("请核对输入框中的整理请求。内容无误时可手动发送，收到回复后继续整理。");return;}
+            request.Phase="已点击";dirty=true;Persist();
             RefreshAI($"等待 Dot 回复 · {request.Keys.Count} 条");
             PauseForInput();
         }catch(Exception){

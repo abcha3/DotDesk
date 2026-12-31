@@ -5,7 +5,7 @@ using System.Text.RegularExpressions;
 
 namespace DotDesk;
 
-// Only Dot messages enter the brief. Codex project titles supply local matching hints.
+// Only Dot messages enter the brief. Custom rules retain the original project key.
 public sealed partial class ProjectMemory {
     const string Start="【DotDesk 项目续聊】", End="【项目背景结束】";
     const string Ambiguous="!";
@@ -38,6 +38,7 @@ public sealed partial class ProjectMemory {
         book=data;projects=lib.Projects;
         foreach(var p in projects)AddProject(p.Folder,p.Name,p.Alias,p.Label,Path.GetFileName(p.Folder));
         foreach(var (path,title) in book.Topics)AddProject(path,title);
+        foreach(var rule in data.Rules)AddProject(rule.Key,rule.Title,ProjectRule.Split(rule.Aliases+"，"+rule.Previous));
         foreach(var c in lib.Chats.Where(c=>Labels.ContainsKey(c.Folder)))
             foreach(string t in Features(c.Display+" "+c.Title))Remember(hints,t,c.Folder);
     }
@@ -50,7 +51,7 @@ public sealed partial class ProjectMemory {
         }
     }
     public static string Original(string text){
-        text=text.Trim();
+        text=text.Trim().TrimStart('\u200b','\ufeff').TrimStart();
         string end=text.StartsWith(Start)?End:text.StartsWith("【Dot 对话摘录】")?"【以上为 Dot 历史】":"";
         if(end!=""&&text.IndexOf(end,StringComparison.Ordinal) is int i&&i>=0)return text[(i+end.Length)..].Trim();
         return text;
@@ -72,6 +73,8 @@ public sealed partial class ProjectMemory {
     }
     string MatchText(string text){
         if(text.Length==0)return "";
+        var configured=FocusProjects.Match(text);
+        if(configured!="")return configured;
         string norm=text.Replace('/','\\');
         var found=projects.Where(p=>p.Folder.Length>3&&Word(norm,p.Folder)).Select(p=>p.Folder).Distinct().ToList();
         found=found.Where(x=>!found.Any(y=>y.StartsWith(x+"\\",StringComparison.OrdinalIgnoreCase))).ToList();
@@ -170,22 +173,32 @@ public sealed partial class ProjectMemory {
     }
     public void Refresh(){
         Display.Clear();
+        // Keep raw rows for sync. Show the final copy even across render segments.
+        var copies=new Dictionary<(int,string,string),DotLine>();
+        var hidden=new HashSet<DotLine>();
+        foreach(var row in book.Lines.Where(r=>r.Mine&&!r.Service)){
+            var post=ProjectPost.Match(book,row.Slot,row);
+            if(post==null)continue;
+            if(!row.Locked&&!row.Manual){
+                row.Folder=post.Folder;row.Locked=true;row.Automatic=false;
+            }
+            var key=(row.Slot,post.Code,row.Folder);
+            if(copies.TryGetValue(key,out var old)&&ProjectPost.Fingerprint(old.Body)==ProjectPost.Fingerprint(row.Body))
+                hidden.Add(old);
+            copies[key]=row;
+        }
         ApplyAi();
         // Re-evaluate old automatic labels too, since loading earlier pages can reveal a missing project name.
         foreach(var m in book.Lines){
             if(!m.Automatic&&m.Folder!="")m.Locked=true;
             if(m.Locked&&m.Folder!=""&&!Labels.ContainsKey(m.Folder))AddProject(m.Folder,Path.GetFileName(m.Folder));
         }
-        foreach(var account in book.Lines.Where(m=>!m.Service).GroupBy(m=>(m.Slot,m.Origin))){
+        foreach(var account in book.Lines.Where(m=>!m.Service&&!hidden.Contains(m)).GroupBy(m=>(m.Slot,m.Origin))){
             string current="";
             DotLine? previous=null;
             var thread=account.ToList();
             for(int i=0;i<thread.Count;i++){
                 var row=thread[i];
-                // A pending web message may appear again with its server ID.
-                // Keep both original IDs for sync, but show the confirmed copy once.
-                if(row.Mine&&row.Locked&&i+1<thread.Count&&thread[i+1] is {Mine:true,Locked:true} nextCopy&&
-                    row.Folder==nextCopy.Folder&&row.Body==nextCopy.Body&&row.Body.Replace("\r","").StartsWith(Start+"\n编号 ",StringComparison.Ordinal))continue;
                 if(FocusMode&&i+1<thread.Count&&IsEcho(row,thread[i+1])){
                     row.Folder="";row.ProjectName="";row.Automatic=true;
                     continue;
@@ -197,13 +210,13 @@ public sealed partial class ProjectMemory {
                     var parts=FocusProjects.Extract(body,row.Mine);
                     AddExcerpts(row,tags.ToDictionary(k=>k,k=>parts?.GetValueOrDefault(k)??FocusProjects.SharedExcerpt(body,k)));split=true;
                 }
-                else if(row.Locked||row.Reviewed!=null||row.Analyzed&&(!FocusMode||row.Folder!=""))path=row.Folder;
+                else if(row.Locked||row.Reviewed!=null||row.Analyzed&&row.Folder!="")path=row.Folder;
 
                 else{
                     string carried=row.Mine?FromBrief(row.Body):"";
                     var parts=FocusMode?FocusProjects.Extract(body,row.Mine):null;
-                    bool waitForAi=false;
-                    string explicitProject=parts==null&&!waitForAi?MatchText(body):"";
+                    bool waitForAi=row.Analyzed;
+                    string explicitProject=parts==null?MatchText(body):"";
                     if(FocusProjects.Notice(body)){row.Folder="";row.Automatic=true;row.ProjectName="";Display.Add(row);continue;}
                     if(parts!=null){
                         if(parts.Count==1&&parts.First().Value==body)path=parts.First().Key;

@@ -18,9 +18,7 @@ public sealed record TaskRow(string Folder,string Title,string Last,int Count){
 public partial class DotWindow {
     const string AllRecords=":all";
     string? selected;
-    bool updatingTasks,following,more;
-    string? observedOwner;
-    long lastOwnerCheck;
+    bool updatingTasks,more;
     static Visibility Visible(bool show)=>show?Visibility.Visible:Visibility.Collapsed;
     string ActiveFolder()=>selected??memory.Current(slot);
     List<DotLine> VisibleLines(){
@@ -28,21 +26,22 @@ public partial class DotWindow {
         if(selected==AllRecords)return book.Lines.Where(m=>!m.Service&&(filter==0||categories.GetValueOrDefault(m)==filter)&&m.Content.Contains(q,StringComparison.OrdinalIgnoreCase)).ToList();
         return memory.Display.Where(m=>selected==null||TextUtil.Same(m.Folder,selected)).ToList();
     }
-    void ShowAll(object sender,RoutedEventArgs e){filter=0;ChangePage(AllRecords);}
+    void ShowAll(object sender,RoutedEventArgs e){filter=prefs.KeepFilter?Math.Clamp(prefs.Filter,0,4):0;ChangePage(AllRecords);}
     void MoreProjects(object sender,RoutedEventArgs e){more=!more;ListTasks();}
+    bool IsArchived(string key)=>book.Rules.Any(r=>r.Key==key&&r.Archived);
     void ListTasks(){
         var q=FindText.Text.Trim();
         bool Match(string s)=>s.Contains(q,StringComparison.OrdinalIgnoreCase);
         var groups=memory.Display.GroupBy(m=>m.Folder,StringComparer.OrdinalIgnoreCase)
             .ToDictionary(g=>g.Key,g=>g.Reverse().ToList(),StringComparer.OrdinalIgnoreCase);
         var items=new List<TaskRow>();
-        if(memory.FocusMode)foreach(var p in FocusProjects.All)groups.TryAdd(p.Key,[]);
-        var keys=(memory.FocusMode?FocusProjects.All.Select(p=>p.Key):Enumerable.Empty<string>())
-            .Concat(memory.Display.AsEnumerable().Reverse().Select(m=>m.Folder).Distinct(StringComparer.OrdinalIgnoreCase)
-                .Where(k=>!memory.FocusMode||FocusProjects.Get(k)==null).OrderBy(k=>k==""));
+        foreach(var p in FocusProjects.All)groups.TryAdd(p.Key,[]);
+        var keys=memory.Display.AsEnumerable().Reverse().Select(m=>m.Folder)
+            .Concat(FocusProjects.All.Select(p=>p.Key)).Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderBy(k=>k=="").ThenByDescending(k=>book.Rules.Any(r=>r.Key==k&&r.Pinned));
         foreach(var k in keys){
             var spec=FocusProjects.Get(k);
-            if(memory.FocusMode&&spec==null&&!more&&q=="")continue;
+            if(IsArchived(k)&&q==""&&selected!=k)continue;
             var rows=groups[k];
             if(rows.All(m=>m.Sent>0))rows=rows.OrderByDescending(m=>m.Sent).ToList();
             var title=k==""?"未归类":memory.Labels.GetValueOrDefault(k,Path.GetFileName(k));
@@ -58,7 +57,7 @@ public partial class DotWindow {
         Tasks.SelectedItem=items.FirstOrDefault(m=>m.Folder==selected);
         TaskCount.Content=more?"收起":"更多";
         TaskCount.Visibility=Visible(q==""&&memory.FocusMode&&groups.Keys.Any(k=>FocusProjects.Get(k)==null));
-        TasksEmpty.Text=q!=""?"项目里没有匹配项，点「全部记录」查原文。":"登录自己的 Dot 后，已识别的项目会显示在这里。可在「设置与帮助」启用 Dot AI。";
+        TasksEmpty.Text=q!=""?"项目里没有匹配项，点「全部记录」查原文。":"登录自己的 Dot 后，已识别的项目会显示在这里。可在「快捷设置与帮助」启用 Dot AI。";
         TasksEmpty.Visibility=Visible(items.Count==0);
         updatingTasks=false;
         if(selected!=null&&selected!=AllRecords&&!groups.ContainsKey(selected))selected=null;
@@ -101,7 +100,9 @@ public partial class DotWindow {
     }
     readonly System.Windows.Media.TranslateTransform Parked=new(-32000,0);
     void ChangePage(string? path){
+        if(draftChanged)Persist();
         ResetTransfer();
+        if(selected!=path)previewed=null;
         selected=path;
         PrepareCarry(slot);
         if(ProjectOpen){book.LastProject=path;dirty=true;}
@@ -126,7 +127,7 @@ public partial class DotWindow {
     async void ResumeTask(object sender,RoutedEventArgs e)=>await ContinueTask();
     async Task ContinueTask(){
         var folder=ActiveFolder();
-        if(folder=="")return;
+        if(folder==""||book.HasPrivate)return;
         var draft=PreviewPanel.Visibility==Visibility.Visible?ContextText.Text:book.Summaries.GetValueOrDefault(folder,"");
         if(draft=="")draft="请继续「"+memory.Labels[folder]+"」这项任务。\n";
         ChangePage(null);
@@ -144,66 +145,27 @@ public partial class DotWindow {
         ManageButton.Content=on?"完成":"整理消息";
         if(!on)Clear(sender,e);
     }
-    static string? ReadCodexOwner()=>null;
-    static int Locate(DotBook data,string owner){
-        if(data.Profiles.TryGetValue(owner,out var saved)&&saved is >=0 and <3)return saved;
-        // Only allocate an unused profile. Existing numbered profiles with messages need an explicit choice.
-        foreach(int pos in new[]{Math.Clamp(data.Active,0,2),0,1,2}.Distinct()){
-            if(data.Profiles.ContainsValue(pos)||data.Lines.Any(x=>x.Slot==pos)||data.AiScopes.ContainsKey(pos))continue;
-            data.Profiles[owner]=pos;return pos;
-        }
-        return -1;
-    }
     async Task StartView(){
-        observedOwner=await Task.Run(ReadCodexOwner);
-        if(closed)return;
-        int pos=book.FollowCodex&&observedOwner!=null?Locate(book,observedOwner):book.Active;
-        if(pos<0)pos=book.Active;
-        await Open(Math.Clamp(pos,0,2));RefreshLink();
-        if(!closed&&selected==null&&book.LastProject is string folder&&memory.Labels.ContainsKey(folder))ChangePage(folder);
+        await Open(Math.Clamp(book.Active,0,2));RefreshLink();
+        if(!closed&&prefs.Resume&&selected==null&&book.LastProject is string folder&&memory.Labels.ContainsKey(folder)&&!IsArchived(folder))ChangePage(folder);
         if(!closed)timer.Start();
     }
     void RefreshLink(){
-        Connection.Text=!book.FollowCodex?"已改为手动切换网页。":observedOwner==null?"暂未识别 Codex 登录，保留当前网页。":
-            book.Profiles.TryGetValue(observedOwner,out int pos)?(pos==slot?"已跟随 Codex 切换网页。网页账号可不同，请在发送前核对。":"已临时切换网页。下次 Codex 换号或重启工具时将重新跟随。"):"尚未配对，请选择对应的网页登录。";
-        Accounts.Visibility=Visible(!book.FollowCodex||observedOwner==null||!book.Profiles.ContainsKey(observedOwner));
-    }
-    async void FollowChanged(object sender,RoutedEventArgs e){
-        book.FollowCodex=Follow.IsChecked==true;
-        observedOwner=null;lastOwnerCheck=0;dirty=true;Persist();RefreshLink();
-        if(!testing)await FollowOwner();
-    }
-    async Task FollowOwner(){
-        if(closed||!book.FollowCodex||dispatching||following||!Accounts.IsEnabled||Environment.TickCount64-lastOwnerCheck<3500)return;
-        lastOwnerCheck=Environment.TickCount64;
-        following=true;
-        try{
-            var owner=await Task.Run(ReadCodexOwner);
-            if(closed||!book.FollowCodex||!Accounts.IsEnabled||owner==observedOwner)return;
-            observedOwner=owner;
-            if(owner==null)return;
-            int dest=Locate(book,owner);
-            dirty=true;Persist();
-            if(dest>=0&&dest!=slot){
-                var current=selected;
-                if(current!=null){
-                    Accounts.IsEnabled=false;
-                    try{await Capture();await Open(dest);}finally{Accounts.IsEnabled=true;RefreshComposer();}
-                    Label(ProjectOpen?ProjectHint():"已跟随 Codex 切换。");
-                }else await SwitchTo(dest);
-            }
-        }finally{following=false;RefreshLink();}
+        Connection.Text="每个账号固定使用一个登录位置，切换前请核对网页身份。";
+        foreach(Button button in Accounts.Children){
+            int pos=int.Parse((string)button.Tag);
+            button.ToolTip=SlotName(pos);
+        }
     }
     async Task Poll(){
-        if(closed||following||!Accounts.IsEnabled)return;
-        await FollowOwner();
-        if(!closed&&!following&&Accounts.IsEnabled){
+        if(closed||managing||!Accounts.IsEnabled)return;
+        if(!closed&&Accounts.IsEnabled){
             await Capture();
             if(!closed&&Accounts.IsEnabled&&!dispatching&&Environment.TickCount64>=nextSourceRead){
                 nextSourceRead=Environment.TickCount64+12000;
                 await RefreshSources();
             }
-            if(!closed){Persist();RefreshComposer();}
+            if(!closed){SaveSoon();RefreshComposer();}
         }
     }
 }

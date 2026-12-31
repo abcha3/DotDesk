@@ -85,7 +85,8 @@ public partial class DotWindow {
         if(!save)return;
         try{
             Directory.CreateDirectory(root);
-            File.WriteAllText(themePath,ThemeIds[index]);
+            prefs.Theme=ThemeIds[index];if(!SavePrefs())return;
+            LocalStore.WriteFile(themePath,System.Text.Encoding.UTF8.GetBytes(ThemeIds[index]));
         }catch(Exception){Note.Text="本次已切换颜色，未能保存偏好。";}
     }
     void PickColor(object sender,RoutedEventArgs e){

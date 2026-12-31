@@ -100,7 +100,8 @@ public partial class DotWindow {
                     }
                     foreach(var line in block){line.Origin=scope;line.Service=DotOrganizer.IsService(line);}
                     var batch=block.Select(m=>known.GetValueOrDefault(m.Key,m)).ToList();
-                    if(book.Apply(index,batch,anchor)||verified){
+                    var imported=book.Apply(index,batch,anchor);
+                    if(RouteProjectPosts(index,batch)||imported||verified){
                         DotOrganizer.Receive(book,index,scope);
                         updated=true;dirty=true;
                         foreach(var m in block)if(ids.Add(m.Key))added++;

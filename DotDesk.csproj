@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <AssemblyName>DotDesk.Live</AssemblyName><RootNamespace>DotDesk</RootNamespace><Version>0.4.4</Version><DebugType>none</DebugType><OutputType>WinExe</OutputType>
+    <AssemblyName>DotDesk.Live</AssemblyName><RootNamespace>DotDesk</RootNamespace><Version>0.5.0</Version><DebugType>none</DebugType><OutputType>WinExe</OutputType>
     <TargetFramework>net9.0-windows</TargetFramework>
     <UseWPF>true</UseWPF>
     <Nullable>enable</Nullable>
@@ -9,6 +9,7 @@
   </PropertyGroup>
   <ItemGroup>
 
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="8.0.10"/>
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.3537.50" />
   </ItemGroup>
   <Target Name="WindowsOnly" AfterTargets="ComputeFilesToPublish">

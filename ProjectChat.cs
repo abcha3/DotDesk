@@ -14,6 +14,24 @@ public sealed class ProjectPost {
     public string Echo {get;set;}="";
     public string? CarryId {get;set;}
     public bool Finished {get;set;}
+    public string PendingText {get;set;}="";
+    public string PayloadHash {get;set;}="";
+    // A rendered paragraph can change its whitespace and message ID after sending.
+    static readonly System.Text.RegularExpressions.Regex Header=new(
+        @"^[\s\u200b\ufeff]*【DotDesk\s+项目续聊】[\s\u200b]*编号[\s\u200b]*([a-f0-9]{16})(?![a-f0-9])");
+    internal static string ReadCode(string body)=>Header.Match(body).Groups[1].Value;
+    internal static string Fingerprint(string body){
+        var canonical=new string(body.Where(c=>!char.IsWhiteSpace(c)&&c!='\u200b'&&c!='\ufeff').ToArray());
+        return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(canonical)));
+    }
+    internal static ProjectPost? Match(DotBook book,int source,DotLine row){
+        if(!row.Mine||row.Service||!row.Body.Contains("【项目背景结束】"))return null;
+        var code=ReadCode(row.Body);
+        if(code=="")return null;
+        var post=book.Posts.LastOrDefault(p=>p.Slot==source&&p.Code==code);
+        if(post==null||post.PayloadHash!=""&&Fingerprint(row.Body)!=post.PayloadHash)return null;
+        return post;
+    }
     internal string Prefix=>"【DotDesk 项目续聊】\n编号 "+Code;
     internal long Age=>DateTimeOffset.UtcNow.ToUnixTimeSeconds()-Created;
     internal string Build(string title,string context,string message){
@@ -30,6 +48,7 @@ public partial class DotWindow {
     readonly Dictionary<string,string> deliveryNotes=new();
     bool testProjectChat,restoring;
     string? inputFolder;
+    (string Folder,int Slot,string Text)? previewed;
     ProjectPost? Waiting=>book.Posts.LastOrDefault(p=>p.Slot==slot&&!p.Finished&&p.Age<(p.Echo==""?25:120));
     string ChatScript(string js)=>testing?js.Replace("location.origin!=='https://chatgpt.com'||!/^\\/dots(\\/|$)/.test(location.pathname)","location.href!=='about:blank'"):js;
 
@@ -56,8 +75,15 @@ public partial class DotWindow {
         MessageHint.Visibility=Visible(MessageInput.Text.Length==0);
         ChatAccount.Content=slot<0?"正在连接":$"Dot  ·  {SlotName(slot)}  ▾";
         Attachment.Visibility=Visible((carry!=null||attached.ContainsKey(folder))&&carryProgress=="");
-        Attachment.Content=carry!=null?$"{(carry.Sources==""?"":carry.Sources+" → "+SlotName(slot)+" · ")}{carry.Format} {carry.Count} 条  ×":"已附背景  ×";
-        Attachment.ToolTip=carry!=null?ProjectHint()+" 点击取消本次带入。":"移除本次附带的内容";
+        RemoveBackground.Visibility=Attachment.Visibility;
+        RemoveBackground.IsEnabled=!dispatching;
+        Attachment.Content=carry!=null?$"{(carry.Sources==""?"":carry.Sources+" → "+SlotName(slot)+" · ")}{carry.Format} {carry.Count} 条 · 预览":"预览已附背景";
+        Attachment.ToolTip=carry!=null?ProjectHint()+" 点击查看即将带入的背景。":"查看本次附带的内容";
+        var recent=book.Posts.LastOrDefault(p=>p.Folder==folder);
+        var pendingPost=recent is {Echo:"",PendingText.Length:>0}?recent:null;
+        PendingPost.Visibility=Visible(pendingPost!=null);
+        PendingPost.Text=pendingPost==null?"":$"账号 {(char)('A'+pendingPost.Slot)} 待网页确认，请勿重复发送 · {TextUtil.One(pendingPost.PendingText,90)}";
+        PendingPost.ToolTip=pendingPost?.PendingText;
         var wait=Waiting;
         bool connected=HasDestination(Browser);
         string status=carryProgress!=""?carryProgress:dispatching?"正在发送…":
@@ -68,9 +94,11 @@ public partial class DotWindow {
                 carry!=null&&carry.Text.Length-carry.Offset+MessageInput.Text.Length>29500?"将分段发送，会使用额外额度":
                 carry!=null?"已自动附上项目背景，直接发送即可":
                 !book.AutoProjectCarry?"跨号续聊已关闭":
+                book.KnownRevisions.ContainsKey(TransferKey(slot,folder))?"暂无新增背景 · 可重新带入":
                 "Enter 发送   ·   Shift + Enter 换行");
+        if(book.IsPrivate(folder))status="仅本机项目 · 可写草稿，禁止发送";
         Delivery.Text=status;Delivery.ToolTip=status;
-        SendMessage.IsEnabled=connected&&!dispatching&&Accounts.IsEnabled&&wait==null&&carry?.Receipt.Length is not >0&&!string.IsNullOrWhiteSpace(MessageInput.Text);
+        SendMessage.IsEnabled=!book.IsPrivate(folder)&&connected&&!dispatching&&Accounts.IsEnabled&&wait==null&&carry?.Receipt.Length is not >0&&!string.IsNullOrWhiteSpace(MessageInput.Text);
         MessageInput.IsReadOnly=dispatching;
         ChatAccount.IsEnabled=Attachment.IsEnabled=Insert.IsEnabled=!dispatching;
     }
@@ -79,11 +107,21 @@ public partial class DotWindow {
         if(MessageInput.Text=="")book.Drafts.Remove(inputFolder);
         else book.Drafts[inputFolder]=MessageInput.Text;
         deliveryNotes.Remove(inputFolder);
-        dirty=true;
+        ScheduleDraft();
         RefreshComposer();
+    }
+    void PreviewBackground(object sender,RoutedEventArgs e){
+        if(!ProjectOpen||dispatching||book.IsPrivate(selected!))return;
+        var folder=selected!;
+        var plan=CarryFor(folder);
+        var text=plan?.Remaining()??attached.GetValueOrDefault(folder,"");
+        if(text=="")return;
+        previewed=(folder,slot,text);
+        ConfirmBackground(folder,text,true);
     }
     void RemoveAttachment(object sender,RoutedEventArgs e){
         if(!ProjectOpen||dispatching)return;
+        previewed=null;
         attached.Remove(selected!);
         if(CarryFor(selected!)!=null){SkipTransfer(selected!);Persist();}
         deliveryNotes.Remove(selected!);
@@ -100,7 +138,7 @@ public partial class DotWindow {
         var view=Browser;
         if(!ProjectOpen||view==null||!HasDestination(view)||dispatching||!Accounts.IsEnabled||Waiting!=null)return;
         string folder=selected!,draft=MessageInput.Text;
-        if(string.IsNullOrWhiteSpace(draft))return;
+        if(book.IsPrivate(folder)||string.IsNullOrWhiteSpace(draft))return;
         void Report(string text){deliveryNotes[folder]=text;Label(text);RefreshComposer();}
         if(reviewing||InFlight is {Stopped:false}&&EnabledHere){Report("Dot 正在整理，请稍后再发或先暂停整理。");return;}
         if(PreviewPanel.IsVisible){Report("请先点「附到消息」或关闭摘要。");return;}
@@ -110,6 +148,11 @@ public partial class DotWindow {
         if(closed||view!=Browser||selected!=folder||MessageInput.Text!=draft||dispatching||Waiting!=null)return;
         PrepareCarry(slot);
         var carry=CarryFor(folder);
+        if(previewed is {} previous&&previous.Folder==folder&&previous.Slot==slot&&
+            previous.Text!=(carry?.Remaining()??attached.GetValueOrDefault(folder,""))){
+            previewed=null;
+            Report("预览后背景有变化，尚未发送。请重新核对。");return;
+        }
         if(carry?.Receipt.Length>0){Report("等待 Dot 确认上一段，请先检查网页。");return;}
         var post=new ProjectPost{Slot=slot,Folder=folder,CarryId=carry?.Id};
         string title=Topic.Text;
@@ -121,12 +164,16 @@ public partial class DotWindow {
         var prior=book.Posts.LastOrDefault(p=>p.Slot==slot&&p.Folder==folder);
         if(prior is {Finished:false,Echo:""}&&MessageBox.Show(this,"上一条消息尚未确认送达。请先检查 Dot 网页，避免重复。仍要发出本次消息吗？","核对上一条消息",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
         bool Same()=>!closed&&slot==post.Slot&&view==Browser&&HasDestination(view)&&selected==folder&&MessageInput.Text==draft;
-        if(!Same()||dispatching||!Accounts.IsEnabled)return;
+        if(!testing&&book.ConfirmTransfer&&(carry!=null||attached.ContainsKey(folder))&&!ConfirmBackground(folder,carry?.Remaining()??attached[folder]))return;
+        if(!Same()||dispatching||!Accounts.IsEnabled||CarryFor(folder)!=carry)return;
         pauseRequested=false;dispatching=true;Accounts.IsEnabled=false;PauseForInput();RefreshComposer();
         bool armed=false;
         try{
             await Capture();
             if(!Same()||!Persist())return;
+            if(CarryFor(folder)!=carry){
+                Report("上一条发送状态有变化，请核对背景后再发。");return;
+            }
             var page=JsonSerializer.Deserialize<List<DotLine>>(await view.ExecuteScriptAsync(ChatScript(DotPage.Scan)));
             if(!Same())return;
             if(page==null||page.Count>0&&!book.Lines.Any(m=>m.Slot==slot&&m.Key==page[^1].Key&&m.Body==page[^1].Body)){
@@ -193,6 +240,8 @@ public partial class DotWindow {
                 Report("页面有变化，未点击发送，请检查 Dot 网页草稿。");return;
             }
             post.Created=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            post.PendingText=draft.Trim();
+            post.PayloadHash=ProjectPost.Fingerprint(prompt);
             book.Posts.Add(post);dirty=true;
             if(!Persist()){book.Posts.Remove(post);Report("无法保存消息，未发送，请检查磁盘。");return;}
             armed=true;
@@ -200,6 +249,7 @@ public partial class DotWindow {
                 book.Posts.Remove(post);dirty=true;Persist();
                 Report("未点击发送，请打开 Dot 网页检查草稿和发送按钮。");return;
             }
+            previewed=null;
             deliveryNotes[folder]="暂未确认送达，请先查看 Dot 网页。";
             if(!closed)await Capture();
         }catch(Exception){
@@ -216,14 +266,14 @@ public partial class DotWindow {
         }
     }
 
-    // Only follow turns anchored to our own already confirmed project posts.
+    // Only import turns tied to a local send, including echoes delayed until after a switch.
     bool MergeLateReplies(int source,List<DotLine> page){
         ProjectPost? turn=null;
         var block=new List<DotLine>();
         foreach(var row in page){
             if(row.Mine){
-                turn=book.Posts.LastOrDefault(p=>p.Slot==source&&p.Echo==row.Key&&
-                    row.Body.Replace("\r","").StartsWith(p.Prefix,StringComparison.Ordinal));
+                turn=ProjectPost.Match(book,source,row);
+                if(turn is {Echo:"",PayloadHash:""})turn=null;
                 if(turn!=null)block.Add(row);
             }else if(turn!=null){
                 var previous=block[^1];
@@ -245,11 +295,11 @@ public partial class DotWindow {
         var target=slot;
         for(int i=0;i<views.Length;i++){
             var source=views[i];
-            if(i==target||source==null||!HasDestination(source)||!book.Posts.Any(p=>p.Slot==i&&p.Echo!=""))continue;
+            if(i==target||source==null||!HasDestination(source)||!book.Posts.Any(p=>p.Slot==i&&(p.Echo!=""||p.PayloadHash!="")))continue;
             var url=source.Source;
             try{
                 var json=await source.ExecuteScriptAsync(ChatScript(DotPage.Scan));
-                if(closed||target!=slot||!book.AutoProjectCarry||source.Source!=url)return;
+                if(closed||managing||target!=slot||!book.AutoProjectCarry||source.Source!=url)return;
                 var page=JsonSerializer.Deserialize<List<DotLine>>(json);
                 if(page!=null&&MergeLateReplies(i,page)){Rebuild();RenderRows(false);}
             }catch(Exception){
@@ -262,31 +312,36 @@ public partial class DotWindow {
         if(!book.Posts.Any(p=>p.Slot==id))return false;
         var known=book.Lines.Where(m=>m.Slot==id).ToDictionary(m=>m.Key);
         bool changed=false;
+        var echoes=new Dictionary<ProjectPost,string>();
         ProjectPost? current=null;
         long answerTime=0;
         foreach(var item in page){
             if(!known.TryGetValue(item.Key,out var row))continue;
             if(row.Mine){
                 answerTime=0;
-                string body=row.Body.Replace("\r","");
-                current=row.Service||!body.StartsWith("【DotDesk 项目续聊】\n编号 ",StringComparison.Ordinal)?null:
-                    book.Posts.LastOrDefault(p=>p.Slot==id&&body.StartsWith(p.Prefix,StringComparison.Ordinal));
+                current=ProjectPost.Match(book,id,row);
                 if(current==null)continue;
-                if(current.Echo==""){
+                if(current.Echo==""&&!echoes.ContainsKey(current)){
                     var folder=current.Folder;
                     // Clear only the submitted text. A newer draft might already be present.
-                    if(book.Drafts.TryGetValue(folder,out var draft)&&
+                    if(id==slot&&book.Drafts.TryGetValue(folder,out var draft)&&
                         string.Join(" ",draft.Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries))==
                         string.Join(" ",row.Content.Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries))){
                         book.Drafts.Remove(folder);
                         if(inputFolder==folder)MessageInput.Clear();
                     }
-                    attached.Remove(folder);deliveryNotes.Remove(folder);
+                    if(id==slot){attached.Remove(folder);deliveryNotes.Remove(folder);}
+                    current.PendingText="";
                     MarkDelivered(current);
-                    current.Echo=row.Key;changed=true;
+                    changed=true;
                 }
+                echoes[current]=row.Key;
             }else{
                 if(current==null||row.Service){current=null;continue;}
+                if(FocusProjects.Notice(row.Body)){
+                    if(!current.Finished){current.Finished=true;changed=true;}
+                    current=null;continue;
+                }
                 // Keep a short group of reply bubbles together, never attach later
                 // unrelated notifications to an old completed turn.
                 if(answerTime!=0&&(row.Sent==0||answerTime<0||Math.Abs(row.Sent-answerTime)>120000)){
@@ -298,6 +353,10 @@ public partial class DotWindow {
             if(!row.Locked){
                 row.Locked=true;row.Folder=current.Folder;row.Automatic=false;changed=true;
             }
+        }
+        foreach(var (post,key) in echoes){
+            if(post.Echo==key)continue;
+            post.Echo=key;changed=true;
         }
         return changed;
     }

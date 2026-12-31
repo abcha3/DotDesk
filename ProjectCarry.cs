@@ -82,7 +82,7 @@ public sealed class ProjectCarry {
 public partial class DotWindow {
     string carryProgress="";
     bool pauseRequested;
-    ProjectCarry? CarryFor(string folder)=>book.AutoProjectCarry&&book.PendingCarry is {} p&&p.Slot==slot&&p.Folder==folder?p:null;
+    ProjectCarry? CarryFor(string folder)=>!book.IsPrivate(folder)&&book.AutoProjectCarry&&book.PendingCarry is {} p&&p.Slot==slot&&p.Folder==folder?p:null;
     static string TransferKey(int target,string folder)=>target+"|"+folder;
     void RetryHistory(object sender,RoutedEventArgs e){
         if(!ProjectOpen||slot<0||dispatching||Waiting!=null||!book.AutoProjectCarry||book.PendingCarry!=null||attached.ContainsKey(selected!))return;
@@ -101,7 +101,7 @@ public partial class DotWindow {
             book.ParkedTransfers[TransferKey(old.Slot,old.Folder)]=old;
             book.PendingCarry=null;dirty=true;
         }
-        if(folder==null)return;
+        if(folder==null||book.IsPrivate(folder))return;
         if(book.PendingCarry==null&&book.ParkedTransfers.Remove(key,out var stored)){
             book.PendingCarry=stored;dirty=true;
         }
@@ -115,7 +115,7 @@ public partial class DotWindow {
         var version=ProjectCarry.Version(memory.Display,folder,target);
         if(version==""||book.SkippedHistory.GetValueOrDefault(key)==version)return;
         if(book.DeliveredHistory.GetValueOrDefault(key)==version&&!book.KnownRevisions.ContainsKey(key)){
-            book.KnownRevisions[key]=memory.Display.Where(m=>m.Folder==folder&&m.Slot!=target&&!m.Service).Select(IncrementalMemory.Revision).ToHashSet();
+            book.KnownRevisions[key]=IncrementalMemory.Checkpoints(book,memory.Display.Where(m=>m.Folder==folder&&m.Slot!=target&&!m.Service));
             dirty=true;
             return;
         }
@@ -140,7 +140,7 @@ public partial class DotWindow {
         book.SkippedHistory.Remove(key);
         if(plan==book.PendingCarry)book.PendingCarry=null;
         else book.ParkedTransfers.Remove(key);
-        deliveryNotes[post.Folder]=$"已在 {SlotName(post.Slot)} 网页看到带历史的消息 · {plan.Count} 条";
+        if(post.Slot==slot)deliveryNotes[post.Folder]=$"已在 {SlotName(post.Slot)} 网页看到带历史的消息 · {plan.Count} 条";
         dirty=true;
     }
     string ProjectHint(){
@@ -149,10 +149,13 @@ public partial class DotWindow {
         return book.AutoProjectCarry?"只带入其他账号尚未交接的项目记录。可点「重新带入」补发完整历史。":"换号自动带入已关闭。需要背景时可点「查看摘要」。";
     }
     void ToggleProjectCarry(object sender,RoutedEventArgs e){
+        previewed=null;
         book.AutoProjectCarry=ProjectCarryToggle.IsChecked==true;
         if(!book.AutoProjectCarry){book.PendingCarry=null;book.ParkedTransfers.Clear();}
         else {book.SkippedHistory.Clear();PrepareCarry(slot);}
-        dirty=true;Persist();RefreshComposer();Label(ProjectHint());
+        dirty=true;
+        if(!Persist()){ProjectCarryToggle.IsChecked=book.AutoProjectCarry=false;RefreshComposer();return;}
+        RefreshComposer();Label(ProjectHint());
     }
     void PauseCarry(object sender,RoutedEventArgs e){
         pauseRequested=true;

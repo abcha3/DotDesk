@@ -50,6 +50,68 @@ public partial class DotWindow {
             new(){Key="lateA",Body="late answer"},new(){Key="unrelated",Mine=true,Body="private"}])
             &&turn.Finished&&!book.Lines.Any(m=>m.Key=="unrelated")&&
             IncrementalMemory.Build(book,book.Lines,folder,0)!.Text.Contains("late answer"),"late reply added to next handoff");
+        var delayed=new ProjectPost{Slot=1,Folder=folder};
+        book.Posts.Add(delayed);
+        var msg=delayed.Build("Demo","之前的约定","就按第二个");
+        delayed.PayloadHash=ProjectPost.Fingerprint(msg);
+        DotLine Echo(string id,string text)=>new(){Key=id,Mine=true,Body=text,Slot=1,Origin="render1"};
+        delayed.PendingText="就按第二个";dirty=true;
+        RefreshComposer();
+        check(PendingPost.Visibility==System.Windows.Visibility.Visible&&PendingPost.Text.Contains("就按第二个")&&
+            Persist()&&DotBook.Load(FileName).Posts.Last().PendingText=="就按第二个","unconfirmed send is visible and persisted without being a delivered row");
+        var temp=Echo("client-id",msg);
+        check(!MergeLateReplies(1,[Echo("bad",msg+"x")])&&!MergeLateReplies(2,[Echo("wrong-slot",msg)])&&delayed.Echo=="","wrong account or changed payload never confirms delivery");
+        book.Drafts[folder]="新账号的草稿";
+        check(MergeLateReplies(1,[temp])&&temp.Locked&&temp.Folder==folder&&delayed.Echo==temp.Key&&book.Drafts[folder]=="新账号的草稿","switch before first echo binds original project without clearing new draft");
+        RefreshComposer();
+        check(PendingPost.Visibility==System.Windows.Visibility.Collapsed&&delayed.PendingText=="","late echo removes pending status");
+        var initial=IncrementalMemory.Build(book,[temp],folder,0)!;
+        book.KnownRevisions["0|"+folder]=initial.Included;
+        var server=Echo("server-id",msg.Replace("\n","  "));
+        server.Origin="render2";
+        var answer=new DotLine{Key="later-reply",Body="已采用第二个方案",Slot=1,Origin="render2"};
+        check(MergeLateReplies(1,[server,answer])&&answer.Locked&&answer.Folder==folder&&
+            delayed.Echo==server.Key&&delayed.Finished,"server ID and whitespace changes still route late reply");
+        Rebuild();
+        var pair=memory.Display.Where(m=>m.Key==temp.Key||m.Key==server.Key||m.Key==answer.Key).ToList();
+        var delta=IncrementalMemory.Build(book,pair,folder,0);
+        check(pair.Count==2&&pair.Count(m=>m.Mine)==1&&delta is {Count:1}&&delta.Text.Contains(answer.Body)&&
+            !delta.Text.Contains("就按第二个"),"two render segments show one question and carry only its new answer");
+        check(!RouteProjectPosts(1,[temp,server,answer]),"repeated client and server echoes are idempotent");
+        answer.Folder="manual";answer.Manual=true;
+        RouteProjectPosts(1,[server,answer]);
+        check(answer.Folder=="manual","manual correction survives another capture");
+        await web.ExecuteScriptAsync("""
+            const wrapper=document.createElement('article');wrapper.className='message-row';
+            wrapper.innerHTML='<div class="message-body" data-message-author-role="user" data-message-id="nested"><div class="message-text">继续</div></div>';
+            document.body.appendChild(wrapper);
+            """);
+        await Capture();
+        check(book.Lines.Any(m=>m.Key=="nested"&&m.Mine),"nested web author role still recognized as user");
+        ProjectCarryToggle.IsChecked=true;
+        ToggleProjectCarry(this,new System.Windows.RoutedEventArgs());
+        var beforePreview=CarryFor(folder)!;
+        check(beforePreview!=null&&Attachment.Visibility==System.Windows.Visibility.Visible&&RemoveBackground.Visibility==Attachment.Visibility,"preview and remove actions visible");
+        previewed=(folder,slot,beforePreview!.Remaining());
+        var count=await web.ExecuteScriptAsync("outbox.length");
+        book.Lines.Add(new(){Key="changed-after-preview",Slot=1,Folder=folder,Locked=true,Body="新进展"});
+        Rebuild();MessageInput.Text="继续";await SendProject();
+        check(await web.ExecuteScriptAsync("outbox.length")==count&&MessageInput.Text=="继续"&&Delivery.Text.Contains("预览后"),"changed preview pauses send and retains draft");
+        var source=views[1]!;
+        var loaded=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        source.NavigationCompleted+=(_,args)=>loaded.TrySetResult(args.IsSuccess);
+        source.NavigateToString("""
+            <html><body>
+            <article class="message-row self" data-message-id="server-id"><div class="message-text"></div></article>
+            <article class="message-row" data-message-id="web-late"><div class="message-text">行程再推迟一天</div></article>
+            <article class="message-row self" data-message-id="web-unrelated"><div class="message-text">另一项任务</div></article>
+            </body></html>
+            """);
+        check(await loaded.Task.WaitAsync(TimeSpan.FromSeconds(12))&&source.Source.AbsoluteUri=="about:blank","offline late source B");
+        await source.ExecuteScriptAsync("document.querySelector('.message-text').innerText="+JsonSerializer.Serialize(msg));
+        await SendProject();
+        check(await web.ExecuteScriptAsync("outbox.length==="+count+"+1&&outbox.at(-1).includes('行程再推迟一天')&&!outbox.at(-1).includes('另一项任务')&&outbox.at(-1).endsWith('继续')")=="true"&&
+            !book.Lines.Any(m=>m.Key=="web-unrelated")&&CarryFor(folder)==null,"B webview late reply reaches A exactly once and excludes unrelated text "+Delivery.Text);
     }
 }
 
@@ -136,5 +198,17 @@ internal static class MemoryRegression {
         change.Body="更正：预约延期";
         check(IncrementalMemory.Build(b,b.Lines,"trip",0)?.Count==1,"same ID with edited body counts as new");
         check(IncrementalMemory.Build(b,b.Lines,"trip",1)?.Count==1,"reverse direction excludes local source");
+        var option=Add("一是渡轮，二是火车。token=hidden_sample");
+        b.KnownRevisions["0|trip"].UnionWith([IncrementalMemory.Revision(change),IncrementalMemory.Revision(option)]);
+        Add("临时无关任务",folder:"study");
+        var decision=Add("就按第二个",mine:true);
+        var shortPlan=IncrementalMemory.Build(b,b.Lines,"trip",0)!;
+        check(shortPlan.Count==1&&shortPlan.Text.Contains("二是火车")&&!shortPlan.Text.Contains("hidden_sample")&&
+            !shortPlan.Text.Contains("临时无关任务"),"ambiguous follow-up gets a short masked same-thread reference");
+        decision.Origin="other";
+        check(!IncrementalMemory.Build(b,b.Lines,"trip",0)!.Text.Contains("二是火车"),"reference never crosses conversations");
+        for(int i=0;i<5;i++)Add(new string('长',900));
+        var large=IncrementalMemory.Build(b,b.Lines,"trip",0)!;
+        check(large.Compressed&&large.Text.Contains("最新用户要求：就按第二个")&&large.Text.Length<2200,"last user instruction survives long replies");
     }
 }

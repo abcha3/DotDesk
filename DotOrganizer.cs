@@ -18,6 +18,7 @@ public sealed class DotRequest {
     public long Started {get;set;}=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
     public List<AiGroup>? Groups {get;set;}
     public bool Stopped {get;set;}
+    public string Phase {get;set;}="待核对";
     [System.Text.Json.Serialization.JsonIgnore] public string Header=>$"【DotDesk 整理 {Code}】";
 }
 
@@ -52,7 +53,7 @@ public static class DotOrganizer {
         ?Regex.IsMatch(m.Body,@"^\s*【DotDesk (整理 [0-9a-f]{12}|交接 [0-9a-f]{16})】")
         :Regex.IsMatch(m.Body,@"^\s*DDOK[0-9a-f]{16}\s*$")||m.Body.Contains("\"groups\"")&&Regex.IsMatch(m.Body,"\"batch\"\\s*:\\s*\"[0-9a-f]{12}\"");
     public static List<DotLine> Pending(DotBook book,int slot,string scope)=>book.Lines.Where(m=>
-        scope!=""&&m.Slot==slot&&m.Origin==scope&&!m.Service&&!m.Analyzed&&!m.Locked&&!string.IsNullOrWhiteSpace(Text(m))).ToList();
+        scope!=""&&m.Slot==slot&&m.Origin==scope&&!m.Service&&!m.Analyzed&&!m.Locked&&!book.Blocked(m)&&!string.IsNullOrWhiteSpace(Text(m))).ToList();
     public static (DotRequest Request,string Prompt)? Plan(DotBook book,int slot,string origin){
         if(origin==""||book.AiScopes.GetValueOrDefault(slot)!=origin||
            book.Requests.Any(r=>r.Origin==origin&&r.Groups==null&&!r.Stopped))return null;
@@ -73,7 +74,7 @@ public static class DotOrganizer {
         }
         if(items.Count==0)return null;
         // Only previous results from this verified conversation are relevant here.
-        var prior=book.Requests.Where(r=>r.SourceSlots==null&&r.Origin==origin&&r.Slot==slot&&r.Groups!=null)
+        var prior=book.Requests.Where(r=>!book.HasPrivate&&r.SourceSlots==null&&r.Origin==origin&&r.Slot==slot&&r.Groups!=null)
             .Reverse().SelectMany(r=>r.Groups!).Where(g=>g.project!="未分类")
             .DistinctBy(g=>g.project).Take(8).Select(g=>new{g.project,summary=TextUtil.Clip(g.summary,240)});
         var prompt=request.Header+"\n"+"""
@@ -121,6 +122,7 @@ public static class DotOrganizer {
         foreach(var r in book.Requests.Where(r=>r.Slot==slot&&r.Origin==scope&&r.Groups==null)){
             int at=rows.FindLastIndex(m=>m.Mine&&m.Body.StartsWith(r.Header,StringComparison.Ordinal));
             if(at<0)continue;
+            if(r.Phase!="网页已显示"){r.Phase="网页已显示";changed=true;}
             if(!rows[at].Service){rows[at].Service=true;changed=true;}
             foreach(var item in rows.Skip(at+1)){
                 if(item.Mine)continue;
@@ -128,7 +130,7 @@ public static class DotOrganizer {
                 if(!item.Service){item.Service=true;changed=true;}
                 if(r.Stopped)continue;
                 var groups=Decode(r,item.Body);
-                if(groups!=null){r.Groups=groups;changed=true;break;}
+                if(groups!=null){r.Groups=groups;r.Phase="已确认";changed=true;break;}
             }
         }
         return changed;
@@ -156,7 +158,7 @@ public sealed partial class ProjectMemory {
                 if(group.project!="未分类"){
                     var candidates=Labels.Where(kv=>TextUtil.Same(kv.Value,group.project)||TextUtil.Same(Path.GetFileName(kv.Key),group.project))
                         .Select(kv=>kv.Key).Distinct().ToArray();
-                    if(FocusMode&&FocusProjects.Canonical(group.project) is {Length:>0} pinned)folder=pinned;
+                    if(FocusProjects.Canonical(group.project) is {Length:>0} pinned&&pinned!="!")folder=pinned;
                     else if(candidates.Length==1)folder=candidates[0];
                     else if(candidates.Length==0){
                         folder="dotai:"+Id(group.project);

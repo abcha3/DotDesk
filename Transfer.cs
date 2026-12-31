@@ -5,13 +5,13 @@ using System.Windows.Controls.Primitives;
 namespace DotDesk;
 
 public partial class DotWindow {
-    static char SlotName(int index)=>(char)('A'+index);
+    string SlotName(int index)=>((char)('A'+index)).ToString()+(book.Nicknames.TryGetValue(index,out var name)?" · "+name:"");
     string Destination(int target){
         int count=book.Lines.Count(m=>m.Slot==target&&!m.Service);
         return count==0?$"登录 {SlotName(target)}":$"网页 {SlotName(target)} · {count} 条";
     }
     void ProfilesMenu(object sender,RoutedEventArgs e){
-        if(slot<0||following||dispatching||!Accounts.IsEnabled)return;
+        if(slot<0||dispatching||!Accounts.IsEnabled)return;
         var menu=new ContextMenu{PlacementTarget=(Button)sender,Placement=PlacementMode.Bottom};
         menu.Items.Add(new MenuItem{Header=ProjectOpen&&book.AutoProjectCarry?"下条消息将带上当前项目历史":ProjectOpen?"切换发送账号，保留当前项目和草稿":"只切换网页，保留各自的登录和草稿",IsEnabled=false});
         foreach(int i in Enumerable.Range(0,3).Where(i=>i!=slot)){
@@ -40,7 +40,8 @@ public partial class DotWindow {
         return draft[..8500]+"\n[较长的对话省略中段，原文保存在本机]\n"+draft[^19500..];
     }
     async void ShowTransfer(object sender,RoutedEventArgs e){
-        if(slot<0||following||dispatching||!Accounts.IsEnabled)return;
+        if(slot<0||dispatching||!Accounts.IsEnabled)return;
+        if(book.HasPrivate){Label("设有仅本机项目，请从可共享项目页选择要带入的内容。");return;}
         int source=slot;
         PauseForInput();
         if(selected==null)await Capture();
@@ -63,7 +64,7 @@ public partial class DotWindow {
     }
     async void OpenTarget(object sender,RoutedEventArgs e)=>await ManualOpen(int.Parse((string)((Button)sender).Tag),true);
     async Task ManualOpen(int target,bool transfer){
-        if(target==slot||slot<0||following||dispatching||!Accounts.IsEnabled)return;
+        if(target==slot||slot<0||dispatching||!Accounts.IsEnabled)return;
         string draft=transfer?ContextText.Text:"";
         if(transfer&&string.IsNullOrWhiteSpace(draft)){Label("续聊内容为空。");return;}
         Accounts.IsEnabled=false;

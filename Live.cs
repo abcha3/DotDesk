@@ -9,8 +9,11 @@ public partial class DotWindow {
     [STAThread]
     public static int Main(string[] args){
         var app=new Application();
+        if(args.Length==2&&args[0]=="--storage-test")return StorageTest(args[1]);
+        if(args.Length==2&&args[0]=="--theme-test")return ThemeTest(args[1]);
         if(args.Length==2&&args[0]=="--self-test")return VerifyLive(app,args[1]);
         try{return app.Run(new DotWindow(new Library(),null));}
+        catch(OperationCanceledException){return 1;}
         catch(Exception e){MessageBox.Show(e.Message,"无法启动 DotDesk Live");return 1;}
     }
     static int VerifyLive(Application app,string output){

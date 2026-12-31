@@ -27,7 +27,7 @@ public partial class DotWindow {
             int n=i==0?categories.Count:categories.Values.Count(t=>t==i);
             var button=new Button{Tag=i,Content=filterNames[i]+"  "+n,Margin=new Thickness(0,0,6,3),
                 Padding=new Thickness(11,6,11,6),FontSize=12,Style=(Style)FindResource(i==filter?"Green":"Soft")};
-            button.Click+=(sender,_)=>{filter=(int)((Button)sender!).Tag;RenderRows(true);};
+            button.Click+=(sender,_)=>{filter=(int)((Button)sender!).Tag;if(prefs.KeepFilter){prefs.Filter=filter;SavePrefs();}RenderRows(true);};
             RecordFilters.Children.Add(button);
         }
         StatsDetail.Text=filter switch{
@@ -52,7 +52,7 @@ public partial class DotWindow {
         ReviewAction.Content=complete?"查看结果":reviewing?selected!=null?"返回聊天":"暂停":"继续整理";
         if(!complete&&InFlight is {} waiting&&run.Sent.Contains(waiting.Code)){
             bool seen=book.Lines.Any(m=>m.Slot==slot&&m.Mine&&m.Body.StartsWith(waiting.Header,StringComparison.Ordinal));
-            ReviewCaption.Text=seen?$"第 {batches+1} 批 · {waiting.Keys.Count} 条":"检查输入框";
+            ReviewCaption.Text=DateTimeOffset.UtcNow.ToUnixTimeSeconds()-waiting.Started>=150?"偏好设置 → AI 与隐私可核对":seen?$"第 {batches+1} 批 · {waiting.Keys.Count} 条":"检查输入框";
             ReviewTitle.Text=seen?"等待 Dot 回复":"本批尚未确认";
             if(!reviewing)ReviewAction.Content="接收后继续";
         }

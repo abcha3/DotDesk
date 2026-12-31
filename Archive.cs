@@ -121,18 +121,6 @@ public static class TextUtil {
         return b.ToString().TrimEnd();
     }
 }
-public class Vault(string file) {
-    public Library Load(){
-        if(!File.Exists(file))return new();
-        return JsonSerializer.Deserialize<Library>(ProtectedData.Unprotect(File.ReadAllBytes(file),null,DataProtectionScope.CurrentUser))??throw new InvalidDataException();
-    }
-    public void Save(Library data){
-        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
-        var bytes=ProtectedData.Protect(JsonSerializer.SerializeToUtf8Bytes(data),null,DataProtectionScope.CurrentUser);
-        File.WriteAllBytes(file+".new",bytes);
-        File.Move(file+".new",file,true);
-    }
-}
 public class Batch {
     public Dictionary<string,string> Roots=new(StringComparer.OrdinalIgnoreCase);
     public Dictionary<string,Chat> Rows=new(StringComparer.OrdinalIgnoreCase);

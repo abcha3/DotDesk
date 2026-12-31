@@ -15,3 +15,9 @@ publish/
 Profile*/
 *.WebView2/
 logs/
+*.ddpack
+*.original
+*.writing
+settings.json
+theme.txt
+backups/
